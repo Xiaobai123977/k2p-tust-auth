@@ -1,0 +1,526 @@
+#!/bin/sh
+# ============================================================================
+# tust-auth -- 天津科技大学 (TUST) 校园网自动认证
+#
+# 流程就三步：
+#   1. 网页探测，通了就不管
+#   2. 从认证页拿到网关看到的真实 IP
+#   3. 学号@运营商 + 密码 + IP，往一个网关发
+#
+# 网关决定认证方式：
+#   59.67.0.245   -> /drcom/login           (DDDDD / upass)
+#   10.10.102.50  -> :801/eportal/portal/login
+#
+# 用法:
+#   tust-auth check    只探测，在线返回 0
+#   tust-auth login    探测，需要时认证（默认）
+#   tust-auth force    跳过探测直接认证
+#   tust-auth -v       详细输出到 stderr
+# ============================================================================
+
+set -f
+export LC_ALL=C
+PATH=${TUST_PATH:-/usr/sbin:/usr/bin:/sbin:/bin}
+export PATH
+
+PROG=tust-auth
+STATE=${TUST_STATE:-/tmp/tust}
+UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+
+DRCOM_GW=${TUST_DRCOM_GW:-59.67.0.245}
+PORTAL_GW=${TUST_PORTAL_GW:-10.10.102.50}
+EPORTAL_PORT=${TUST_EPORTAL_PORT:-801}
+REDIRECT_URL=${TUST_REDIRECT_URL:-http://www.msftconnecttest.com/redirect}
+PROBE_HTTPS=${TUST_PROBE_HTTPS:-"https://www.baidu.com/ https://www.qq.com/"}
+PROBE_204=${TUST_PROBE_204:-http://connectivitycheck.platform.hicloud.com/generate_204}
+PROBE_TEXT=${TUST_PROBE_TEXT:-http://www.msftconnecttest.com/connecttest.txt}
+PROBE_TEXT_EXPECT=${TUST_PROBE_TEXT_EXPECT:-Microsoft Connect Test}
+UCI_BIN=${TUST_UCI:-uci}
+
+VERBOSE=0
+
+log() {
+	logger -t "$PROG" "$*" 2>/dev/null
+	# 输出到 stdout，保证与调用方捕获顺序一致（stderr 会与 stdout 乱序）
+	[ "$VERBOSE" = 1 ] && printf '%s\n' "$*"
+	return 0
+}
+
+usage() {
+	cat <<-EOF
+	用法: $PROG [check|login|force] [-v]
+	  check   只探测，在线返回 0
+	  login   探测，需要时认证（默认）
+	  force   跳过探测直接认证
+	  -v      详细输出
+	EOF
+}
+
+cfg() {
+	$UCI_BIN -q get "tust.main.$1" 2>/dev/null || :
+}
+
+# ---------------------------------------------------------------------------
+# 基础工具
+# ---------------------------------------------------------------------------
+
+http_get() {  # http_get <url> <bodyfile>  -> HTTP_CODE / HTTP_LOC
+	_meta=$(curl -sS -o "$2" --noproxy '*' \
+		--connect-timeout 3 --max-time 8 --max-filesize 524288 \
+		-A "$UA" -H 'Cache-Control: no-cache' \
+		-w '%{http_code} %{redirect_url}' "$1" 2>"$STATE/curl.err")
+	HTTP_CODE=${_meta%% *}
+	case "$_meta" in
+		*' '*) HTTP_LOC=${_meta#* } ;;
+		*)     HTTP_LOC='' ;;
+	esac
+	[ -n "$HTTP_CODE" ] || HTTP_CODE=000
+	[ "$VERBOSE" = 1 ] && printf '  HTTP %s\n' "$HTTP_CODE" >&2
+	return 0
+}
+
+# Java URLEncoder.encode(s, "UTF-8")：保留 A-Za-z0-9 . - _ *，空格->+，其余 %XX
+urlencode() {
+	printf '%s' "$1" | hexdump -v -e '/1 "%02x"' | awk '
+	BEGIN { for (i = 0; i < 256; i++) O[sprintf("%02x", i)] = i }
+	{
+		s = $0; n = length(s); out = ""
+		for (i = 1; i <= n; i += 2) {
+			v = O[substr(s, i, 2)]
+			if ((v >= 48 && v <= 57) || (v >= 65 && v <= 90) || (v >= 97 && v <= 122) ||
+			    v == 46 || v == 45 || v == 95 || v == 42)
+				out = out sprintf("%c", v)
+			else if (v == 32)
+				out = out "+"
+			else
+				out = out sprintf("%%%02X", v)
+		}
+		printf "%s", out
+	}'
+}
+
+urldecode() {
+	printf '%s' "$1" | awk '
+	function hv(c) { return index("0123456789abcdef", tolower(c)) - 1 }
+	{
+		s = $0; n = length(s); out = ""
+		for (i = 1; i <= n; i++) {
+			c = substr(s, i, 1)
+			if (c == "+") { out = out " "; continue }
+			if (c == "%" && i + 2 <= n) {
+				a = hv(substr(s, i + 1, 1)); b = hv(substr(s, i + 2, 1))
+				if (a >= 0 && b >= 0) { out = out sprintf("%c", a * 16 + b); i += 2; continue }
+			}
+			out = out c
+		}
+		printf "%s", out
+	}'
+}
+
+# query_get <url> <name...>  按名字优先顺序取第一个非空值
+query_get() {
+	_url=$1; shift
+	printf '%s' "$_url" | awk -v names="$*" '
+	BEGIN { n = split(names, want, " ") }
+	{
+		s = $0
+		p = index(s, "?"); if (!p) exit
+		s = substr(s, p + 1)
+		p = index(s, "#"); if (p) s = substr(s, 1, p - 1)
+		cnt = split(s, kv, "&")
+		for (k = 1; k <= cnt; k++) {
+			e = index(kv[k], "=")
+			if (!e) continue
+			key = substr(kv[k], 1, e - 1)
+			if (!(key in M)) M[key] = substr(kv[k], e + 1)
+		}
+		for (m = 1; m <= n; m++)
+			if (want[m] in M && M[want[m]] != "") { printf "%s", M[want[m]]; exit }
+	}'
+}
+
+# 只信任 http:// + 两个网关之一 + 端口 80/默认，且不含 userinfo
+trusted_gateway() {
+	printf '%s' "$1" | awk -v a="$DRCOM_GW" -v b="$PORTAL_GW" '
+	{
+		s = $0
+		if (substr(s, 1, 7) != "http://") exit
+		s = substr(s, 8)
+		p = index(s, "/"); if (p) s = substr(s, 1, p - 1)
+		p = index(s, "?"); if (p) s = substr(s, 1, p - 1)
+		p = index(s, "#"); if (p) s = substr(s, 1, p - 1)
+		if (index(s, "@")) exit
+		port = ""
+		p = index(s, ":")
+		if (p) { port = substr(s, p + 1); s = substr(s, 1, p - 1) }
+		if (port != "" && port != "80") exit
+		if (s == a || s == b) printf "%s", s
+	}'
+}
+
+valid_ipv4() {
+	printf '%s' "$1" | awk -F. '
+	{ seen = 1
+	  if (NF != 4) { bad = 1 }
+	  else {
+		for (i = 1; i <= 4; i++) {
+			if ($i !~ /^[0-9][0-9]?[0-9]?$/) { bad = 1; break }
+			if ($i + 0 > 255) { bad = 1; break }
+		}
+		if ($1 + 0 == 0 || $1 + 0 == 127 || $1 + 0 >= 224) bad = 1
+		if ($1 + 0 == 169 && $2 + 0 == 254) bad = 1
+	  }
+	}
+	END { exit ((seen && !bad) ? 0 : 1) }'
+}
+
+jsonp_extract() {
+	printf '%s' "$1" | awk '
+	{ s = s $0 }
+	END {
+		i = index(s, "{"); j = 0
+		for (k = length(s); k > 0; k--) if (substr(s, k, 1) == "}") { j = k; break }
+		if (i > 0 && j > i) printf "%s", substr(s, i, j - i + 1)
+	}'
+}
+
+# jf <file> <key>  取 JSON 顶层字段；不依赖 jsonfilter
+jf() {
+	awk -v key="$2" '
+	function unesc(s,   out, n, i, c, e, hex, cp, k) {
+		out = ""; n = length(s)
+		for (i = 1; i <= n; i++) {
+			c = substr(s, i, 1)
+			if (c != "\\") { out = out c; continue }
+			i++; e = substr(s, i, 1)
+			if      (e == "n") out = out "\n"
+			else if (e == "t") out = out "\t"
+			else if (e == "r") out = out "\r"
+			else if (e == "b") out = out "\b"
+			else if (e == "f") out = out "\f"
+			else if (e == "u") {
+				hex = substr(s, i + 1, 4); i += 4; cp = 0
+				for (k = 1; k <= 4; k++)
+					cp = cp * 16 + index("0123456789abcdef", tolower(substr(hex, k, 1))) - 1
+				if (cp < 128)        out = out sprintf("%c", cp)
+				else if (cp < 2048)  out = out sprintf("%c%c", 192 + int(cp / 64), 128 + cp % 64)
+				else                 out = out sprintf("%c%c%c", 224 + int(cp / 4096), 128 + int(cp / 64) % 64, 128 + cp % 64)
+			}
+			else out = out e
+		}
+		return out
+	}
+	{ buf = buf $0 "\n" }
+	END {
+		pat = "\"" key "\"[ \t\r\n]*:[ \t\r\n]*"
+		if (!match(buf, pat)) exit 1
+		rest = substr(buf, RSTART + RLENGTH)
+		if (substr(rest, 1, 1) == "\"") {
+			body = substr(rest, 2)
+			q = 0; n = length(body)
+			for (i = 1; i <= n; i++) {
+				c = substr(body, i, 1)
+				if (c == "\\") { i++; continue }
+				if (c == "\"") { q = i; break }
+			}
+			if (!q) exit 1
+			printf "%s", unesc(substr(body, 1, q - 1))
+		} else {
+			if (!match(rest, /^[-0-9a-zA-Z.]+/)) exit 1
+			printf "%s", substr(rest, 1, RLENGTH)
+		}
+	}' "$1" 2>/dev/null
+}
+
+# 从认证页 <script> 取 v46ip / ss5 / v4ip 的实际赋值（跳过注释）
+page_address() {
+	_js=$(printf '%s' "$1" | awk '
+	{ buf = buf $0 "\n" }
+	END {
+		s = buf; out = ""
+		while ((p = index(tolower(s), "<script")) > 0) {
+			s = substr(s, p + 7)
+			g = index(s, ">"); if (!g) break
+			s = substr(s, g + 1)
+			e = index(tolower(s), "</script>"); if (!e) break
+			out = out "\n" substr(s, 1, e - 1)
+			s = substr(s, e + 9)
+		}
+		while (match(out, /\/\*[^*]*\*\//))
+			out = substr(out, 1, RSTART - 1) substr(out, RSTART + RLENGTH)
+		printf "%s", out
+	}')
+	SQ=$(printf '\047')
+	for _f in v46ip ss5 v4ip; do
+		_v=$(printf '%s\n' "$_js" | awk -v f="$_f" -v sq="$SQ" '
+			{
+				s = " " $0
+				p = index(s, "//"); if (p) s = substr(s, 1, p - 1)
+				n = length(s); lf = length(f)
+				for (i = 1; i <= n; i++) {
+					if (substr(s, i, 1) ~ /[A-Za-z0-9_]/) continue
+					if (substr(s, i + 1, lf) != f) continue
+					j = i + 1 + lf
+					if (substr(s, j, 1) ~ /[A-Za-z0-9_]/) continue
+					while (substr(s, j, 1) == " " || substr(s, j, 1) == "\t") j++
+					if (substr(s, j, 1) != "=") continue
+					j++
+					while (substr(s, j, 1) == " " || substr(s, j, 1) == "\t") j++
+					q = substr(s, j, 1)
+					if (q != "\"" && q != sq) continue
+					k = index(substr(s, j + 1), q)
+					if (!k) continue
+					print substr(s, j + 1, k - 1)
+					exit
+				}
+			}' | head -1)
+		if valid_ipv4 "$_v"; then printf '%s' "$_v"; return 0; fi
+	done
+	return 1
+}
+
+carrier_name() {
+	case "$1" in
+		'')               printf '校园网' ;;
+		'@unicom'|'@lt')  printf '中国联通' ;;
+		'@cmcc')          printf '中国移动' ;;
+		'@telecom'|'@dx') printf '中国电信' ;;
+		*)                printf '%s' "$1" ;;
+	esac
+}
+
+# ---------------------------------------------------------------------------
+# 网络
+# ---------------------------------------------------------------------------
+
+wan_dev() {
+	ip -4 route show default 2>/dev/null |
+		awk '{ for (i = 1; i <= NF; i++) if ($i == "dev") { print $(i + 1); exit } }'
+}
+
+wan_ipv4() {
+	_dev=$(wan_dev); [ -n "$_dev" ] || return 1
+	ip -4 addr show dev "$_dev" 2>/dev/null | awk '/inet /{ sub(/\/.*/, "", $2); print $2; exit }'
+}
+
+wan_ipv6() {
+	_dev=$(wan_dev); [ -n "$_dev" ] || return 0
+	ip -6 addr show dev "$_dev" scope global 2>/dev/null | awk '/inet6 /{ sub(/\/.*/, "", $2); print $2; exit }'
+}
+
+# ---------------------------------------------------------------------------
+# 网页探测
+# ---------------------------------------------------------------------------
+
+probe_online() {
+	for _u in $PROBE_HTTPS; do
+		_c=$(curl -s -o /dev/null --noproxy '*' --connect-timeout 3 --max-time 5 \
+			-A "$UA" -w '%{http_code}' "$_u" 2>/dev/null)
+		case "$_c" in
+			2??|3??|4??|5??) [ "$_c" != "511" ] && return 0 ;;
+		esac
+	done
+
+	_c=$(curl -s -o "$STATE/p204" --noproxy '*' --connect-timeout 3 --max-time 5 \
+		-A "$UA" -w '%{http_code}' "$PROBE_204" 2>/dev/null)
+	[ "$_c" = "204" ] && [ ! -s "$STATE/p204" ] && return 0
+
+	_c=$(curl -s -o "$STATE/ptxt" --noproxy '*' --connect-timeout 3 --max-time 5 \
+		-A "$UA" -w '%{http_code}' "$PROBE_TEXT" 2>/dev/null)
+	if [ "$_c" = "200" ]; then
+		_b=$(tr -d '\r' < "$STATE/ptxt" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+		[ "$_b" = "$PROBE_TEXT_EXPECT" ] && return 0
+	fi
+	return 1
+}
+
+# ---------------------------------------------------------------------------
+# 认证
+# ---------------------------------------------------------------------------
+
+do_login() {
+	_account=$(cfg account)
+	_password=$(cfg password)
+	_carrier=$(cfg carrier)
+	_gw=$(cfg gateway)
+	_custom4=$(cfg custom_ipv4)
+	_custom6=$(cfg custom_ipv6)
+
+	if [ -z "$_account" ] || [ -z "$_password" ]; then
+		log "未配置账号或密码 (/etc/config/tust)"
+		return 1
+	fi
+	case "$_account" in
+		*@*|,*) log "账号只填裸学号，不要带 @运营商"; return 1 ;;
+	esac
+
+	# 1) 触发一次认证跳转，拿网关看到的真实 IP
+	http_get "$REDIRECT_URL" "$STATE/redir.body"
+	_redirect=$HTTP_LOC
+
+	# 2) 选一个网关
+	if [ -n "$_gw" ]; then
+		case "$_gw" in
+			"$DRCOM_GW"|"$PORTAL_GW") _cands=$_gw ;;
+			*) log "配置的网关无效: $_gw"; return 1 ;;
+		esac
+	else
+		_tg=$(trusted_gateway "$_redirect")
+		if [ -n "$_tg" ]; then
+			_cands=$_tg
+		else
+			case "$(wan_ipv4)" in
+				10.*) _cands="$PORTAL_GW $DRCOM_GW" ;;
+				*)    _cands="$DRCOM_GW $PORTAL_GW" ;;
+			esac
+		fi
+	fi
+
+	for _host in $_cands; do
+		log "网关 $_host"
+
+		_gwredir=''
+		[ "$(trusted_gateway "$_redirect")" = "$_host" ] && _gwredir=$_redirect
+
+		# 3) 真实 IP：手动 > 跳转参数 > 认证页
+		_ip4=''; _src=''
+		if [ -n "$_custom4" ]; then
+			valid_ipv4 "$_custom4" || { log "自定义 IPv4 无效: $_custom4"; return 1; }
+			_ip4=$_custom4; _src="手动"
+		elif [ -n "$_gwredir" ]; then
+			_ip4=$(urldecode "$(query_get "$_gwredir" \
+				wlanuserip wlan_user_ip userip user-ip client_ip UserIP uip ip)")
+			if [ -n "$_ip4" ]; then
+				valid_ipv4 "$_ip4" && _src="跳转" || { log "跳转里的 IPv4 无效: $_ip4"; _ip4=''; }
+			fi
+		fi
+		if [ -z "$_ip4" ]; then
+			http_get "http://$_host/" "$STATE/page.html"
+			_p=$(page_address "$(cat "$STATE/page.html" 2>/dev/null)")
+			[ -n "$_p" ] && _ip4=$_p && _src="认证页"
+		fi
+		if [ -z "$_ip4" ]; then
+			log "网关 $_host 没给出认证地址"
+			continue
+		fi
+		log "IP=$_ip4 ($_src)"
+
+		# 4) AC 参数（跳转里有就用）
+		_acip=$(urldecode "$(query_get "$_gwredir" wlanacip wlan_ac_ip)")
+		_acname=$(urldecode "$(query_get "$_gwredir" wlanacname wlan_ac_name)")
+
+		_ipv6="$_custom6"
+		if [ -z "$_ipv6" ] && [ "$_ip4" = "$(wan_ipv4)" ]; then
+			_ipv6=$(wan_ipv6)
+		fi
+
+		# 5) 网关决定认证方式
+		if [ "$_host" = "$DRCOM_GW" ]; then
+			_loginurl="http://$_host/drcom/login?callback=dr1005"\
+"&DDDDD=$(urlencode "$_account$_carrier")"\
+"&upass=$(urlencode "$_password")"\
+"&0MKKey=123456&R1=0&R2=&R3=0&R6=0&para=00"\
+"&v6ip=$(urlencode "$_ipv6")"\
+"&jsVersion=4.1.3&terminal_type=1&lang=zh"
+		else
+			_loginurl="http://$_host:$EPORTAL_PORT/eportal/portal/login?callback=dr1005&login_method=1"\
+"&user_account=$(urlencode ",0,$_account$_carrier")"\
+"&user_password=$(urlencode "$_password")"\
+"&wlan_user_ip=$(urlencode "$_ip4")"\
+"&wlan_user_ipv6=$(urlencode "$_ipv6")"\
+"&wlan_user_mac=000000000000"\
+"&wlan_ac_ip=$(urlencode "$_acip")"\
+"&wlan_ac_name=$(urlencode "$_acname")"\
+"&jsVersion=4.1.3&terminal_type=1&lang=zh"
+		fi
+
+		# 6) 发送
+		http_get "$_loginurl" "$STATE/login.jsonp"
+		jsonp_extract "$(cat "$STATE/login.jsonp" 2>/dev/null)" > "$STATE/login.json"
+		_result=$(jf "$STATE/login.json" result)
+		_msg=$(jf "$STATE/login.json" msg)
+		_ret=$(jf "$STATE/login.json" ret_code)
+
+		# ret_code=2 表示「该 IP 已在线」，等同成功
+		if [ "$_ret" = "2" ]; then
+			log "已在线 ($(carrier_name "$_carrier"))${_msg:+：$_msg}"
+			return 0
+		fi
+
+		case "$_result" in
+			1|ok)
+				log "认证成功 ($(carrier_name "$_carrier"))${_msg:+：$_msg}"
+				return 0
+				;;
+			*)
+				log "认证失败 result=${_result:-无}${_ret:+ ret_code=$_ret} msg=${_msg:-无}"
+				continue
+				;;
+		esac
+	done
+
+	log "所有网关都失败了"
+	return 1
+}
+
+# ---------------------------------------------------------------------------
+# main
+# ---------------------------------------------------------------------------
+
+main() {
+	_mode=login
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			-v|--verbose) VERBOSE=1 ;;
+			check|login|force) _mode=$1 ;;
+			-h|--help) usage; exit 0 ;;
+			*) printf '未知参数: %s\n' "$1" >&2; usage >&2; exit 2 ;;
+		esac
+		shift
+	done
+
+	if [ "$_mode" != "check" ] && [ "$(cfg enabled)" = "0" ]; then
+		log "自动认证未启用（tust.main.enabled=0）"
+		exit 0
+	fi
+
+	if [ -z "$(wan_dev)" ]; then
+		log "无默认路由，跳过"
+		exit 1
+	fi
+	if ! mkdir -p "$STATE" 2>/dev/null; then
+		log "无法创建认证状态目录"
+		exit 1
+	fi
+
+	case "$_mode" in
+		check)
+			if probe_online; then
+				log "已联网"
+				exit 0
+			fi
+			log "需要认证 / 离线"
+			exit 1
+			;;
+		force)
+			do_login && exit 0 || exit 1
+			;;
+		login)
+			if probe_online; then
+				log "已在线，无需认证"
+				exit 0
+			fi
+			log "探测未通过，开始认证"
+			do_login || exit 1
+			sleep 3
+			if probe_online; then
+				log "复检通过"
+				exit 0
+			fi
+			log "复检仍未通过"
+			exit 1
+			;;
+	esac
+}
+
+[ "${TUST_LIB_ONLY:-0}" = "1" ] || main "$@"

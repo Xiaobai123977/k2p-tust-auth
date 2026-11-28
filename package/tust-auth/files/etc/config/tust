@@ -1,0 +1,28 @@
+config tust 'main'
+	option enabled '0'
+
+	# 裸学号，不要带 @运营商
+	option account ''
+
+	option password ''
+
+	# 运营商后缀，直接拼在学号后面
+	#   ''        校园网
+	#   @unicom   中国联通
+	#   @cmcc     中国移动
+	#   @telecom  中国电信
+	option carrier ''
+
+	# 认证网关。留空 = 自动（按跳转 / WAN 网段选）
+	#   59.67.0.245   DrCOM
+	#   10.10.102.50  ePortal
+	option gateway ''
+
+	# 认证 IP。留空 = 自动从认证页读取（推荐）
+	option custom_ipv4 ''
+
+	# IPv6，留空 = 自动
+	option custom_ipv6 ''
+
+	# 断线检测间隔（秒）
+	option interval '30'

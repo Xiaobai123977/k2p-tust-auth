@@ -1,0 +1,12 @@
+/out/
+/bin/
+/build_dir/
+/staging_dir/
+/tmp/
+*.ipk
+*.apk
+*.log
+.env
+.env.*
+*.local
+__pycache__/

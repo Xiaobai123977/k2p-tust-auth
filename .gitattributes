@@ -1,0 +1,8 @@
+* text=auto
+*.sh text eol=lf
+*.lua text eol=lf
+*.py text eol=lf
+Makefile text eol=lf
+/package/tust-auth/files/etc/config/tust text eol=lf
+/package/tust-auth/files/etc/init.d/tust text eol=lf
+/package/tust-auth/files/usr/bin/tust-auth text eol=lf
