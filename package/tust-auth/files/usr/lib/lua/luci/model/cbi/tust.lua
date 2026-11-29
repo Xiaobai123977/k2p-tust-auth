@@ -1,8 +1,6 @@
 local sys = require "luci.sys"
 local fs = require "nixio.fs"
 
-local LOGFILE = "/tmp/tust/ui.log"
-
 local function run(cmd)
 	local out = sys.exec(cmd .. " 2>&1")
 	return (out or ""):gsub("%s+$", "")
@@ -53,16 +51,6 @@ function o_net.cfgvalue()
 		" | awk '/inet /{sub(/\\/.*/,\"\",$2);print $2;exit}'")
 	return string.format("<code>%s</code> / <code>%s</code>",
 		html_escape(dev), html_escape(ip))
-end
-
-o_state = s_status:option(DummyValue, "_state", translate("连通性"))
-o_state.rawhtml = true
-function o_state.cfgvalue()
-	local rc = sys.call("/usr/bin/tust-auth check >/dev/null 2>&1")
-	if rc == 0 then
-		return "<span style='color:#2e7d32;font-weight:bold'>已联网</span>"
-	end
-	return "<span style='color:#ef6c00;font-weight:bold'>需要认证 / 离线</span>"
 end
 
 o_log = s_status:option(DummyValue, "_log", translate("最近日志"))
@@ -143,7 +131,7 @@ o_ip6.datatype = "ip6addr"
 o_ip6.placeholder = translate("自动")
 
 o_int = s_net:option(Value, "interval", translate("检测间隔（秒）"),
-	translate("常规探测间隔，失败后先按 2 秒、5 秒间隔重试"))
+	translate("后台每轮检测和认证结束后等待的时间"))
 o_int.datatype = "and(uinteger,min(1))"
 o_int.default = "10"
 o_int.rmempty = false

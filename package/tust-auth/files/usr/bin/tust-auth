@@ -15,7 +15,7 @@
 #   tust-auth check    只探测，在线返回 0
 #   tust-auth login    探测，需要时认证（默认）
 #   tust-auth force    跳过探测直接认证
-#   tust-auth daemon  后台探测和退避重试
+#   tust-auth daemon  后台定期探测和认证
 #   tust-auth -v       详细输出
 # ============================================================================
 
@@ -26,8 +26,6 @@ export PATH
 
 PROG=tust-auth
 STATE=${TUST_STATE:-/tmp/tust}
-LOCK_DIR=$STATE/auth.lock
-LOCK_PENDING=0
 RUN_DIR=''
 SLEEP_PID=''
 UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
@@ -36,10 +34,8 @@ DRCOM_GW=${TUST_DRCOM_GW:-59.67.0.245}
 PORTAL_GW=${TUST_PORTAL_GW:-10.10.102.50}
 EPORTAL_PORT=${TUST_EPORTAL_PORT:-801}
 REDIRECT_URL=${TUST_REDIRECT_URL:-http://www.msftconnecttest.com/redirect}
-PROBE_HTTPS=${TUST_PROBE_HTTPS:-"https://www.baidu.com/ https://www.qq.com/"}
 PROBE_204=${TUST_PROBE_204:-http://connectivitycheck.platform.hicloud.com/generate_204}
-PROBE_TEXT=${TUST_PROBE_TEXT:-http://www.msftconnecttest.com/connecttest.txt}
-PROBE_TEXT_EXPECT=${TUST_PROBE_TEXT_EXPECT:-Microsoft Connect Test}
+PROBE_204_BACKUP=${TUST_PROBE_204_BACKUP:-http://connect.rom.miui.com/generate_204}
 UCI_BIN=${TUST_UCI:-uci}
 
 VERBOSE=0
@@ -62,7 +58,7 @@ usage() {
 	  check   只探测，在线返回 0
 	  login   探测，需要时认证（默认）
 	  force   跳过探测直接认证
-	  daemon  后台探测和退避重试
+	  daemon  后台定期探测和认证
 	  -v      详细输出
 	EOF
 }
@@ -329,30 +325,19 @@ wan_ipv6() {
 
 probe_online() {
 	PROBE_REDIRECT=''
-	http_get "$PROBE_204" "$RUN_DIR/p204"
-	case "$HTTP_CODE" in
-		204) [ ! -s "$RUN_DIR/p204" ]; return $? ;;
-		302)
+	for _probe_url in "$PROBE_204" "$PROBE_204_BACKUP"; do
+		http_get "$_probe_url" "$RUN_DIR/probe.body"
+		if [ "$HTTP_CODE" = 302 ]; then
 			[ -z "$(trusted_gateway "$HTTP_LOC")" ] || PROBE_REDIRECT=$HTTP_LOC
-			return 1 ;;
-		511) return 1 ;;
-		000|408|429|5??) ;;  # 探测点异常，尝试其他端点
-		*) return 1 ;;
-	esac
-
-	for _u in $PROBE_HTTPS; do
-		_c=$(curl -fsS -o /dev/null --noproxy '*' --connect-timeout 2 --max-time 3 \
-			-A "$UA" -w '%{http_code}' "$_u" 2>/dev/null)
-		case "$_c" in
-			2??|3??) return 0 ;;
+			return 1
+		fi
+		[ ! -s "$RUN_DIR/probe.body" ] || return 1
+		case "$HTTP_CODE" in
+			204) return 0 ;;
+			000|408|429|5??) ;;  # 探测点异常，尝试备用端点
+			*) return 1 ;;
 		esac
 	done
-
-	http_get "$PROBE_TEXT" "$RUN_DIR/ptxt"
-	if [ "$HTTP_CODE" = "200" ]; then
-		_b=$(tr -d '\r' < "$RUN_DIR/ptxt" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
-		[ "$_b" = "$PROBE_TEXT_EXPECT" ] && return 0
-	fi
 	return 1
 }
 
@@ -492,37 +477,6 @@ do_login() {
 # main
 # ---------------------------------------------------------------------------
 
-# Publish a nonempty lock directory atomically so a killed process cannot
-# leave an acquired lock with no PID. Reaping only removes the observed PID.
-reap_lock() (
-	set +f
-	set -- "$LOCK_DIR"/*
-	[ "$#" = 1 ] || return 1
-	if [ -f "$1" ]; then
-		_owner=${1##*/}
-		case "$_owner" in ''|0|*[!0-9]*) return 1 ;; esac
-		kill -0 "$_owner" 2>/dev/null && return 1
-		rm -f "$1" || return 1
-	fi
-	rmdir "$LOCK_DIR" 2>/dev/null
-)
-
-acquire_lock() {
-	_lock_waited=0
-	_lock_left=$1
-	LOCK_PENDING=1
-	mkdir "$RUN_DIR/owner" && printf '%s\n' "$$" > "$RUN_DIR/owner/$$" || return 1
-	while ! mv -T "$RUN_DIR/owner" "$LOCK_DIR" 2>/dev/null; do
-		if reap_lock && mv -T "$RUN_DIR/owner" "$LOCK_DIR" 2>/dev/null; then
-			return 0
-		fi
-		[ "$_lock_left" -gt 0 ] || return 1
-		_lock_waited=1
-		_lock_left=$((_lock_left - 1))
-		sleep 1
-	done
-}
-
 cleanup_run() {
 	if [ -n "$SLEEP_PID" ]; then
 		kill "$SLEEP_PID" 2>/dev/null || :
@@ -530,46 +484,27 @@ cleanup_run() {
 		SLEEP_PID=''
 	fi
 	[ -n "$RUN_DIR" ] || return 0
-	if [ "$LOCK_PENDING" = 1 ] && [ -f "$LOCK_DIR/$$" ]; then
-		rm -f "$LOCK_DIR/$$"
-		rmdir "$LOCK_DIR" 2>/dev/null || :
-	fi
-	LOCK_PENDING=0
 	rm -rf "$RUN_DIR"
 	RUN_DIR=''
 }
 
 run_login() {
-	PROBE_REDIRECT=''
-	if [ "$1" = login ] && probe_online; then
-		verbose "已在线，无需认证"
-		return 0
-	fi
-	if ! acquire_lock "$2"; then
-		[ "$2" -eq 0 ] || log "认证进行中，等待超时"
-		return 2
-	fi
 	if [ "$1" = force ]; then
 		do_login
 		return $?
 	fi
-	# A preceding login may have brought the network online while we waited.
-	if [ "$_lock_waited" = 1 ] && probe_online; then
+	if probe_online; then
 		verbose "已在线，无需认证"
 		return 0
 	fi
 	log "探测未通过，开始认证"
-	do_login "$PROBE_REDIRECT" || return 1
-	if ! probe_online; then
-		sleep 1
-		probe_online || { log "复检仍未通过"; return 1; }
-	fi
-	log "复检通过"
+	do_login "$PROBE_REDIRECT"
 }
 
 run_once() {
 	[ -n "$(wan_dev)" ] || return 3
-	RUN_DIR=$(mktemp -d "$STATE/run.XXXXXX") || { log "无法创建认证工作目录"; return 1; }
+	mkdir "$STATE/run.$$" || { log "无法创建认证工作目录"; return 1; }
+	RUN_DIR=$STATE/run.$$
 	if [ "$1" = check ]; then
 		if probe_online; then
 			verbose "已联网"
@@ -578,36 +513,25 @@ run_once() {
 		verbose "需要认证 / 离线"
 		return 1
 	fi
-	run_login "$1" "$2"
+	run_login "$1"
 }
 
 run_daemon() {
 	_interval=$(cfg interval)
 	case "$_interval" in ''|*[!0-9]*) _interval=10 ;; esac
 	[ "$_interval" -gt 0 ] 2>/dev/null || _interval=10
-	_failures=0
 	_last_status=''
-	while [ "$(cfg enabled)" != 0 ]; do
-		run_once login 0
+	while :; do
+		run_once login
 		_status=$?
 		cleanup_run
-		_delay=$_interval
-		case "$_status" in
-			0)
-				case "$_last_status" in 1|3) log "网络已恢复" ;; esac
-				_failures=0 ;;
-			2) ;;  # 其他调用正在认证
-			*)
-				if [ "$_status" = 3 ] && [ "$_last_status" != 3 ]; then
-					log "无默认路由，等待网络"
-				fi
-				case "$_failures" in
-					0) _delay=2; _failures=1 ;;
-					1) _delay=5; _failures=2 ;;
-				esac ;;
+		case "$_last_status:$_status" in
+			1:0|3:0) log "探测或认证已恢复" ;;
+			3:3) ;;
+			*:3) log "无默认路由，等待网络" ;;
 		esac
-		[ "$_status" = 2 ] || _last_status=$_status
-		sleep "$_delay" &
+		_last_status=$_status
+		sleep "$_interval" &
 		SLEEP_PID=$!
 		wait "$SLEEP_PID"
 		SLEEP_PID=''
@@ -626,11 +550,6 @@ main() {
 		shift
 	done
 
-	if [ "$_mode" != "check" ] && [ "$(cfg enabled)" = "0" ]; then
-		log "自动认证未启用（tust.main.enabled=0）"
-		exit 0
-	fi
-
 	umask 077
 	if [ -L "$STATE" ] || ! mkdir -p "$STATE" 2>/dev/null || [ ! -O "$STATE" ]; then
 		log "无法创建认证状态目录"
@@ -643,7 +562,7 @@ main() {
 		run_daemon
 		return
 	fi
-	run_once "$_mode" 5
+	run_once "$_mode"
 	case "$?" in
 		0) exit 0 ;;
 		3) verbose "无默认路由，跳过" ;;

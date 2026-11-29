@@ -7,8 +7,16 @@ trap 'rm -rf -- "$TEST_DIR"' EXIT
 TUST_LIB_ONLY=1
 . "$TESTS/../package/tust-auth/files/usr/bin/tust-auth"
 
-fail=0
-chk() { if [ "$2" = "$3" ]; then printf 'PASS  %s\n' "$1"; else printf 'FAIL  %s: got [%s] want [%s]\n' "$1" "$2" "$3"; fail=1; fi }
+pass=0; fail=0
+chk() {
+	if [ "$2" = "$3" ]; then
+		printf 'PASS  %s\n' "$1"
+		pass=$((pass + 1))
+	else
+		printf 'FAIL  %s: got [%s] want [%s]\n' "$1" "$2" "$3"
+		fail=$((fail + 1))
+	fi
+}
 
 echo "== urlencode (Java URLEncoder) =="
 chk "basic"   "$(urlencode '25000000@unicom')" '25000000%40unicom'
@@ -35,7 +43,7 @@ chk "portal"      "$(trusted_gateway 'http://10.10.102.50/a79.htm?x=1')" '10.10.
 chk "evil suffix" "$(trusted_gateway 'http://59.67.0.245.evil.test/')" ''
 chk "userinfo"    "$(trusted_gateway 'http://10.10.102.50@evil.test/a79.htm')" ''
 chk "bad port"    "$(trusted_gateway 'http://10.10.102.50:9999/')" ''
-chk "https"       "$(trusted_gateway 'https://59.67.0.245/')" ''
+chk "非 HTTP 网关跳转不可信" "$(trusted_gateway 'https://59.67.0.245/')" ''
 chk "unknown"     "$(trusted_gateway 'http://192.168.1.1/')" ''
 chk "port80"      "$(trusted_gateway 'http://59.67.0.245:80/x')" '59.67.0.245'
 
@@ -96,5 +104,5 @@ chk "dx"      "$(carrier_name '@dx')" '中国电信'
 chk "other"   "$(carrier_name '@foo')" '@foo'
 
 echo
-if [ "$fail" = 0 ]; then echo "=== ALL PASS ==="; else echo "=== FAILURES ==="; fi
-exit $fail
+printf '=== PASS=%s FAIL=%s ===\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

@@ -24,8 +24,5 @@ config tust 'main'
 	# IPv6，留空 = 自动
 	option custom_ipv6 ''
 
-	# 接收上线和更新事件的 UCI 逻辑接口
-	option wan_interface 'wan'
-
 	# 常规检测间隔（秒）
 	option interval '10'

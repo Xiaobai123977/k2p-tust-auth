@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=tust-auth
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=7
+PKG_RELEASE:=8
 PKG_LICENSE:=GPL-3.0-only
 PKG_MAINTAINER:=local
 
@@ -12,7 +12,7 @@ define Package/tust-auth
 	SECTION:=net
 	CATEGORY:=Network
 	TITLE:=TUST campus network auto authentication
-	DEPENDS:=+curl +ca-bundle +luci-compat +luci-lua-runtime +luci-lib-nixio
+	DEPENDS:=+curl +luci-compat +luci-lua-runtime +luci-lib-nixio
 	PKGARCH:=all
 endef
 
