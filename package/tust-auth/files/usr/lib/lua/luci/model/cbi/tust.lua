@@ -143,9 +143,9 @@ o_ip6.datatype = "ip6addr"
 o_ip6.placeholder = translate("自动")
 
 o_int = s_net:option(Value, "interval", translate("检测间隔（秒）"),
-	translate("两次认证尝试之间等待多久"))
-o_int.datatype = "uinteger"
-o_int.default = "30"
+	translate("常规探测间隔，失败后先按 2 秒、5 秒间隔重试"))
+o_int.datatype = "and(uinteger,min(1))"
+o_int.default = "10"
 o_int.rmempty = false
 
 -- ---------------------------------------------------------------- 操作

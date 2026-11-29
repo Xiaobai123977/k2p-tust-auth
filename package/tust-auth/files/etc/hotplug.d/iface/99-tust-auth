@@ -1,0 +1,10 @@
+#!/bin/sh
+
+(
+	case "$ACTION" in ifup|ifupdate) ;; *) exit 0 ;; esac
+	wan_interface=$(uci -q get tust.main.wan_interface)
+	[ "$INTERFACE" = "${wan_interface:-wan}" ] || exit 0
+	case "$(uci -q get tust.main.enabled)" in
+		1|on|true|yes|enabled) /usr/bin/tust-auth login </dev/null >/dev/null 2>&1 & ;;
+	esac
+)

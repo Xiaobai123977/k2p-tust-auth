@@ -4,5 +4,6 @@
 *.py text eol=lf
 Makefile text eol=lf
 /package/tust-auth/files/etc/config/tust text eol=lf
+/package/tust-auth/files/etc/hotplug.d/iface/99-tust-auth text eol=lf
 /package/tust-auth/files/etc/init.d/tust text eol=lf
 /package/tust-auth/files/usr/bin/tust-auth text eol=lf
