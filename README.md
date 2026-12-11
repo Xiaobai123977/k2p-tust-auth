@@ -4,24 +4,34 @@
 
 ## 固件兼容性
 
-`tust-auth_*_all.ipk` 的包架构为 `all`，内容只有 Shell、Lua 和 UCI 配置。只要固件使用 `opkg`，且软件源能提供 `curl`、`luci-compat`、`luci-lua-runtime` 和 `luci-lib-nixio`，MIPS、ARM 和 x86 等架构都可以使用同一个包。
+项目提供两种安装包，内容相同，都是与 CPU 架构无关的 `all`/`noarch` 包：
 
-斐讯 K2P 是项目参考机型。ZN M2 的 Kwrt（`qualcommax/ipq60xx`）已通过模拟安装和升级验证。使用 `apk` 的固件需要对应的 `.apk` 包，例如官方 OpenWrt 25.12。 [Kwrt ZN M2 固件目录](https://dl.openwrt.ai/firmware/qualcommax-ipq60xx/zn_m2/) · [OpenWrt 25.12 发布说明](https://openwrt.org/releases/25.12/notes-25.12.0#switch_package_manager_from_opkg_to_apk)
+- `tust-auth_*_all.ipk`：用于使用 `opkg` 的固件，例如 OpenWrt 24.10、ImmortalWrt 和 Kwrt。
+- `tust-auth-*.apk`：用于使用 `apk` 的固件，例如官方 OpenWrt 25.12 及更新版本。
+
+包内容只有 Shell、Lua 和 UCI 配置。只要固件的软件源能提供 `curl`、`luci-compat`、`luci-lua-runtime` 和 `luci-lib-nixio`，MIPS、ARM 和 x86 等架构都可以使用同一个包。
+
+斐讯 K2P 是项目参考机型。ZN M2 的 Kwrt（`qualcommax/ipq60xx`）已通过模拟安装和升级验证。 [Kwrt ZN M2 固件目录](https://dl.openwrt.ai/firmware/qualcommax-ipq60xx/zn_m2/) · [OpenWrt 25.12 发布说明](https://openwrt.org/releases/25.12/notes-25.12.0#switch_package_manager_from_opkg_to_apk)
 
 ## 安装
 
-下载最新的 `tust-auth_*_all.ipk`，在 LuCI 的软件包页面上传安装。也可将包放到路由器的 `/tmp`，通过 SSH 安装。将示例中的文件名替换为下载的包名。 [GitHub Releases](https://github.com/Xiaobai123977/k2p-tust-auth/releases/latest)
+先确认固件使用 `opkg` 还是 `apk`，再下载对应格式的包。将包放到路由器的 `/tmp`，通过 SSH 安装。使用 `opkg` 的固件也可在 LuCI 的软件包页面上传安装。将示例中的文件名替换为下载的包名。 [GitHub Releases](https://github.com/Xiaobai123977/k2p-tust-auth/releases/latest)
 
 ```sh
-opkg install /tmp/tust-auth_1.0.0-r8_all.ipk
+# 使用 opkg 的固件
+opkg install /tmp/tust-auth_1.0.0-r9_all.ipk
 opkg status tust-auth
+
+# 使用 apk 的固件
+apk add --allow-untrusted /tmp/tust-auth-1.0.0-r9.apk
+apk info -e tust-auth
 ```
 
-如果提示缺少依赖，先用 `opkg update` 刷新当前固件的软件源索引，再重试安装。
+如果提示缺少依赖，先用 `opkg update` 或 `apk update` 刷新当前固件的软件源索引，再重试安装。自行构建的 `.apk` 没有签名，因此 `apk add` 需要 `--allow-untrusted`，LuCI 的上传页面也可能因签名校验拒绝它；从已签名软件源安装时不需要该参数。
 
 进入 LuCI 的 **服务 → 校园网认证**，填写学号和密码，选择运营商，勾选 **启用自动认证**，点击 **保存并应用**。新装时服务默认关闭，账号和密码留空。
 
-升级时，`opkg` 会保留已修改的 `/etc/config/tust`，可能把新版默认配置另存为 `/etc/config/tust-opkg`。原配置中的学号、密码和检测间隔继续生效。若要把旧间隔改成 10 秒，可在 LuCI 中修改并保存应用。
+升级时，`opkg` 会保留已修改的 `/etc/config/tust`，可能把新版默认配置另存为 `/etc/config/tust-opkg`。`apk` 也会按包内 `conffiles` 标记保留原配置，并把新默认配置保存为 `/etc/config/tust.apk-new`。原配置中的学号、密码和检测间隔继续生效。若要把旧间隔改成 10 秒，可在 LuCI 中修改并保存应用。
 
 ## 自动重连与手动操作
 
@@ -35,13 +45,25 @@ opkg status tust-auth
 
 ## 构建
 
-使用支持 `opkg` 的 OpenWrt 或 ImmortalWrt SDK 构建 `.ipk`，例如 OpenWrt 24.10 SDK。按 SDK 的流程准备软件源和依赖，然后在 SDK 根目录运行以下命令。将 `REPO` 设为本仓库的绝对路径。
+源码与包管理器无关，同一个 `package/tust-auth/Makefile` 会根据 SDK 的配置生成对应格式：
+
+- OpenWrt 25.12 及更新版本的 SDK（`CONFIG_USE_APK=y`）生成 `.apk`。
+- OpenWrt 24.10、ImmortalWrt 或 Kwrt 的 SDK 生成 `.ipk`。
+
+可以直接用仓库脚本把包复制进 SDK、编译并收集到 `out/`：
+
+```sh
+sh scripts/build-package.sh /path/to/openwrt-sdk
+find out \( -name 'tust-auth_*.ipk' -o -name 'tust-auth-*.apk' \)
+```
+
+也可在 SDK 根目录手动构建。将 `REPO` 设为本仓库的绝对路径：
 
 ```sh
 cp -R "$REPO/package/tust-auth" package/
 make defconfig
 make package/tust-auth/compile V=s
-find bin -name 'tust-auth_*.ipk'
+find bin \( -name 'tust-auth_*.ipk' -o -name 'tust-auth-*.apk' \)
 ```
 
 ## 本地测试

@@ -105,7 +105,11 @@ o_carrier:value("@unicom", translate("中国联通 @unicom"))
 o_carrier:value("@cmcc", translate("中国移动 @cmcc"))
 o_carrier:value("@telecom", translate("中国电信 @telecom"))
 o_carrier.default = ""
-o_carrier.rmempty = false
+o_carrier.optional = true
+o_carrier.rmempty = true
+function o_carrier.cfgvalue(self, section)
+	return Value.cfgvalue(self, section) or ""
+end
 
 -- ---------------------------------------------------------------- 网络
 s_net = m:section(NamedSection, "main", "tust", translate("网络"))
@@ -118,7 +122,11 @@ o_gw:value("", translate("自动（按跳转 / WAN 网段）"))
 o_gw:value("59.67.0.245", translate("Dr.COM — 59.67.0.245"))
 o_gw:value("10.10.102.50", translate("ePortal — 10.10.102.50"))
 o_gw.default = ""
-o_gw.rmempty = false
+o_gw.optional = true
+o_gw.rmempty = true
+function o_gw.cfgvalue(self, section)
+	return Value.cfgvalue(self, section) or ""
+end
 
 o_ip4 = s_net:option(Value, "custom_ipv4", translate("认证 IPv4"),
 	translate("留空自动从认证页读取。路由器 NAT 环境下一般不用填"))

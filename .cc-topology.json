@@ -1,606 +1,866 @@
 {
+  "legend": {
+    "node_kinds": {
+      "group": {
+        "label": "子系统",
+        "color": "#475569",
+        "shape": "rect"
+      },
+      "client": {
+        "label": "管理入口",
+        "color": "#7c3aed",
+        "shape": "pill"
+      },
+      "module": {
+        "label": "应用模块",
+        "color": "#0284c7",
+        "shape": "rect"
+      },
+      "platform": {
+        "label": "OpenWrt 平台",
+        "color": "#0f766e",
+        "shape": "rect"
+      },
+      "store": {
+        "label": "配置或存储",
+        "color": "#b45309",
+        "shape": "cylinder"
+      },
+      "external": {
+        "label": "外部服务",
+        "color": "#64748b",
+        "shape": "dashed"
+      },
+      "tooling": {
+        "label": "构建或测试",
+        "color": "#4b5563",
+        "shape": "rect"
+      }
+    },
+    "edge_layers": {
+      "control": {
+        "label": "操作与调度",
+        "color": "#2563eb",
+        "style": "solid"
+      },
+      "network": {
+        "label": "HTTP 探测与认证",
+        "color": "#0f766e",
+        "style": "solid"
+      },
+      "state": {
+        "label": "配置与运行状态",
+        "color": "#b45309",
+        "style": "dashed"
+      },
+      "logs": {
+        "label": "系统日志",
+        "color": "#64748b",
+        "style": "dotted",
+        "default_visible": false
+      },
+      "build": {
+        "label": "软件包构建",
+        "color": "#64748b",
+        "style": "dashed",
+        "default_visible": false
+      },
+      "test": {
+        "label": "本地测试",
+        "color": "#7c3aed",
+        "style": "dotted",
+        "default_visible": false
+      }
+    }
+  },
   "nodes": [
     {
-      "id": "luci",
-      "name": "LuCI 校园网认证页",
-      "type": "process",
-      "description": "路由器管理界面提供账号和网络设置、运行状态、日志及手动操作。",
-      "transform": {
-        "summary": "CBI 表单读写 UCI。页面显示本机服务、IPv4 路由和日志，按钮通过控制器执行探测、认证或重启。"
-      },
-      "code_anchors": [
+      "id": "admin-browser",
+      "name": "管理员浏览器",
+      "kind": "client",
+      "summary": "在 LuCI 中保存配置、查看状态和日志，或点击按钮执行探测、认证及重启。"
+    },
+    {
+      "id": "router-terminal",
+      "name": "路由器终端",
+      "kind": "client",
+      "summary": "在路由器 Shell 中直接运行 tust-auth。"
+    },
+    {
+      "id": "openwrt-router",
+      "name": "OpenWrt 路由器",
+      "kind": "group",
+      "summary": "LuCI、procd 和接口事件均可调用 tust-auth。",
+      "children": [
         {
-          "path": "package/tust-auth/files/usr/lib/lua/luci/controller/tust.lua",
-          "symbols": [
-            "index",
-            "action_run"
+          "id": "luci",
+          "name": "LuCI 校园网认证页",
+          "kind": "module",
+          "summary": "CBI 表单维护 UCI 配置并显示本机状态。按钮向控制器提交 check、login、force 或 restart。",
+          "meta": {
+            "dynamic": true
+          },
+          "probe": {
+            "status": "unprobeable",
+            "note": "本机缺少 OpenWrt LuCI 运行环境，页面渲染、UCI 表单保存和 /cgi-bin/luci/admin/services/tust/run 的按钮请求只做了源码核对。"
+          },
+          "constraints": [
+            "页面渲染读取本机配置、服务状态、路由和日志。公网探测由操作按钮触发。"
+          ],
+          "code_anchors": [
+            {
+              "path": "package/tust-auth/files/usr/lib/lua/luci/controller/tust.lua",
+              "symbols": [
+                "index",
+                "action_run"
+              ]
+            },
+            {
+              "path": "package/tust-auth/files/usr/lib/lua/luci/model/cbi/tust.lua",
+              "symbols": [
+                "o_run.cfgvalue",
+                "o_net.cfgvalue",
+                "o_log.cfgvalue",
+                "o_user.validate",
+                "o_pass.validate",
+                "o_act.cfgvalue"
+              ]
+            }
           ]
         },
         {
-          "path": "package/tust-auth/files/usr/lib/lua/luci/model/cbi/tust.lua",
-          "symbols": [
-            "o_run.cfgvalue",
-            "o_net.cfgvalue",
-            "o_log.cfgvalue",
-            "o_user.validate",
-            "o_act.cfgvalue"
+          "id": "procd-service",
+          "name": "procd 后台服务",
+          "kind": "module",
+          "summary": "读取启用状态，启动并监护 daemon，注册 tust 配置重载触发器。",
+          "meta": {
+            "dynamic": true
+          },
+          "probe": {
+            "status": "unprobeable",
+            "note": "timeout 15s sh -n package/tust-auth/files/etc/init.d/tust 退出 0。本机缺少 /etc/rc.common 和 procd，未实测服务启动、重启监督或 UCI 变更触发重载。"
+          },
+          "code_anchors": [
+            {
+              "path": "package/tust-auth/files/etc/init.d/tust",
+              "symbols": [
+                "start_service",
+                "service_triggers"
+              ]
+            }
+          ],
+          "verify": {
+            "steps": [
+              {
+                "name": "procd-shell-syntax",
+                "argv": [
+                  "sh",
+                  "-n",
+                  "package/tust-auth/files/etc/init.d/tust"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "openwrt-hotplug",
+          "name": "OpenWrt 接口事件分发",
+          "kind": "platform",
+          "summary": "向 iface hotplug 脚本提供 ACTION 和 INTERFACE。"
+        },
+        {
+          "id": "wan-hotplug",
+          "name": "WAN 热插拔脚本",
+          "kind": "module",
+          "summary": "启用自动认证时，收到 ifup 或 ifupdate 就在后台执行 login。",
+          "meta": {
+            "dynamic": true
+          },
+          "probe": {
+            "status": "probed",
+            "note": "WSL 隔离网络中运行 timeout -k 3s 30s sh tests/run-e2e.sh，退出 0。注入 ifup 和 ifupdate 均记录 login，禁用、ifdown 和本地接口均被过滤。UCI 与 tust-auth 使用测试替身，未接入 OpenWrt 的接口事件分发。"
+          },
+          "constraints": [
+            "空接口名、loopback、lan 和 lan6 不触发认证。"
+          ],
+          "code_anchors": [
+            {
+              "path": "package/tust-auth/files/etc/hotplug.d/iface/99-tust-auth"
+            }
+          ],
+          "verify": {
+            "steps": [
+              {
+                "name": "hotplug-shell-syntax",
+                "argv": [
+                  "sh",
+                  "-n",
+                  "package/tust-auth/files/etc/hotplug.d/iface/99-tust-auth"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "auth-engine",
+          "name": "tust-auth 认证程序",
+          "kind": "group",
+          "summary": "同一 Shell 脚本负责命令调度、连通性探测和网关登录。",
+          "verify": {
+            "steps": [
+              {
+                "name": "auth-shell-syntax",
+                "argv": [
+                  "sh",
+                  "-n",
+                  "package/tust-auth/files/usr/bin/tust-auth"
+                ]
+              }
+            ]
+          },
+          "children": [
+            {
+              "id": "auth-cli",
+              "name": "认证命令行入口",
+              "kind": "module",
+              "summary": "check 只探测，login 离线时认证，force 跳过 204 探测，daemon 循环执行 login。",
+              "meta": {
+                "dynamic": true
+              },
+              "probe": {
+                "status": "probed",
+                "note": "WSL 隔离网络中运行 timeout -k 3s 30s sh tests/run-e2e.sh，退出 0。实测 check、login、force、daemon、并发目录隔离和 TERM 清理。路由、UCI、日志和等待时间由测试脚本控制。"
+              },
+              "constraints": [
+                "执行探测或认证前必须有 IPv4 默认路由。",
+                "自动认证开关只控制服务和热插拔入口，手动命令仍可执行。",
+                "daemon 每轮结束后等待配置的间隔，缺省或无效时为 10 秒。"
+              ],
+              "code_anchors": [
+                {
+                  "path": "package/tust-auth/files/usr/bin/tust-auth",
+                  "symbols": [
+                    "main",
+                    "usage",
+                    "cfg",
+                    "wan_dev",
+                    "wan_ipv4",
+                    "wan_ipv6",
+                    "run_once",
+                    "run_login",
+                    "run_daemon",
+                    "cleanup_run",
+                    "log"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "connectivity-probe",
+              "name": "连通性探测",
+              "kind": "module",
+              "summary": "按顺序请求华为和小米的明文 HTTP 204 端点。离线时可把可信跳转交给认证流程。",
+              "meta": {
+                "dynamic": true
+              },
+              "probe": {
+                "status": "probed",
+                "note": "WSL 隔离网络中运行 timeout -k 3s 30s sh tests/run-e2e.sh，退出 0。主端点连接失败或返回空正文的 503 时回退到备用 204，302 和非空正文直接判离线。"
+              },
+              "constraints": [
+                "仅空正文的 HTTP 204 视为在线。",
+                "主端点连接失败或空正文的 HTTP 408、429、5xx 才改试备用端点。HTTP 302 或非空正文直接判离线。"
+              ],
+              "code_anchors": [
+                {
+                  "path": "package/tust-auth/files/usr/bin/tust-auth",
+                  "symbols": [
+                    "probe_online"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "gateway-auth",
+              "name": "校园网网关认证",
+              "kind": "module",
+              "summary": "用固定配置、可信跳转或 WAN 网段决定网关。认证 IPv4 依次取手动配置、可信跳转参数或网关认证页。",
+              "meta": {
+                "dynamic": true
+              },
+              "probe": {
+                "status": "probed",
+                "note": "WSL 隔离网络中运行 timeout -k 3s 30s sh tests/run-e2e.sh，退出 0。Dr.COM 和 ePortal 的回环登录成功，错误密码返回非零，ret_code=2 返回成功。校园网关的现场登录需要校园网环境和账号，仅以回环服务验证。"
+              },
+              "constraints": [
+                "固定网关模式只尝试所选网关。自动模式有可信跳转时只试跳转所指网关，否则按 WAN IPv4 网段排列两个候选。",
+                "可信跳转必须是指向已配置网关地址的 HTTP URL，使用默认端口或 80，且没有用户信息。",
+                "result 为 1 或 ok，或 ret_code 为 2 时，结束认证并返回成功。"
+              ],
+              "code_anchors": [
+                {
+                  "path": "package/tust-auth/files/usr/bin/tust-auth",
+                  "symbols": [
+                    "do_login",
+                    "trusted_gateway",
+                    "query_get",
+                    "urldecode",
+                    "valid_ipv4",
+                    "page_address",
+                    "urlencode",
+                    "jsonp_extract",
+                    "jf",
+                    "carrier_name"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "http-client",
+              "name": "curl 请求封装",
+              "kind": "module",
+              "summary": "同一 http_get 函数供探测和认证复用，保存响应正文及 curl 错误并返回 HTTP 状态码和跳转地址。",
+              "meta": {
+                "dynamic": true
+              },
+              "probe": {
+                "status": "probed",
+                "note": "curl.exe --noproxy '*' --connect-timeout 2 --max-time 3 直连 GET 三个公网端点，均退出 0。华为和小米的 /generate_204 返回空正文 204，Microsoft 的 /redirect 返回空正文 302。timeout -k 3s 30s sh tests/run-e2e.sh 另用真实 curl 请求回环网关，确认连接失败回退和双网关登录。实际校园网关仅用回环模拟，现场认证需要校园网环境和账号。"
+              },
+              "code_anchors": [
+                {
+                  "path": "package/tust-auth/files/usr/bin/tust-auth",
+                  "symbols": [
+                    "http_get"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "runtime-files",
+              "name": "认证临时文件",
+              "kind": "store",
+              "summary": "保存探测正文、网关页面、认证回执和 curl 错误。默认目录为 /tmp/tust/run.$$，按 PID 隔离。",
+              "constraints": [
+                "单次命令退出时清理目录。daemon 在每轮结束后清理。"
+              ]
+            }
           ]
-        }
-      ],
-      "inputs": [
-        {
-          "from": "external",
-          "schema": "HTTP 管理请求",
-          "description": "路由器管理员打开页面、修改配置或触发手动操作。"
         },
         {
-          "from": "uci-config",
-          "schema": "UCI 配置值",
-          "description": "读取已保存的配置以填充表单。"
+          "id": "uci-config",
+          "name": "UCI 认证配置",
+          "kind": "store",
+          "summary": "/etc/config/tust 的 tust.main 保存启用状态、账号、运营商、网关、认证 IP 和检测间隔。",
+          "code_anchors": [
+            {
+              "path": "package/tust-auth/files/etc/config/tust"
+            }
+          ]
         },
         {
-          "from": "procd-service",
-          "schema": "服务状态与命令输出",
-          "description": "为 LuCI 提供运行状态和重启回执。"
+          "id": "interface-state",
+          "name": "路由与接口地址",
+          "kind": "platform",
+          "summary": "通过 ip 查询 IPv4 默认路由、出口 IPv4 和全局 IPv6。"
         },
         {
-          "from": "auth-cli",
-          "schema": "命令退出码与输出",
-          "description": "显示连通性和手动认证结果。"
-        },
-        {
-          "from": "system-log",
-          "schema": "最近的认证日志条目",
-          "description": "用 `logread` 提供界面中的最近日志。"
-        }
-      ],
-      "outputs": [
-        {
-          "to": "external",
-          "schema": "LuCI 页面与操作结果",
-          "description": "向管理员展示设置、状态、日志和操作回执。"
-        },
-        {
-          "to": "uci-config",
-          "schema": "UCI 配置更新",
-          "description": "保存启用状态、账号、运营商和网络设置。"
-        },
-        {
-          "to": "procd-service",
-          "schema": "服务管理命令",
-          "description": "查询后台服务是否运行，或手动重启服务。"
-        },
-        {
-          "to": "auth-cli",
-          "schema": "手动认证命令",
-          "description": "按钮手动触发探测、认证或强制认证。"
+          "id": "system-log",
+          "name": "系统认证日志",
+          "kind": "store",
+          "summary": "logger 写入 tust-auth 日志，LuCI 通过 logread 显示最近 12 条。"
         }
       ]
     },
     {
-      "id": "uci-config",
-      "name": "UCI 认证配置",
-      "type": "store",
-      "description": "`/etc/config/tust` 的 `tust.main` 保存启用状态、学号、密码、运营商、网关、自定义 IP 和检测间隔。",
-      "code_anchors": [
+      "id": "internet-services",
+      "name": "公网探测与跳转端点",
+      "kind": "group",
+      "summary": "两条 204 探测线路和一条独立的跳转发现线路。",
+      "children": [
         {
-          "path": "package/tust-auth/files/etc/config/tust"
-        }
-      ],
-      "inputs": [
-        {
-          "from": "luci",
-          "schema": "UCI 配置更新",
-          "description": "保存启用状态、账号、运营商和网络设置。"
-        }
-      ],
-      "outputs": [
-        {
-          "to": "luci",
-          "schema": "UCI 配置值",
-          "description": "读取已保存的配置以填充表单。"
+          "id": "huawei-probe",
+          "name": "华为 HTTP 204 端点",
+          "kind": "external",
+          "summary": "connectivitycheck.platform.hicloud.com/generate_204，主探测端点。"
         },
         {
-          "to": "procd-service",
-          "schema": "服务配置",
-          "description": "读取自动认证启用状态，配置变化可触发服务重载。"
+          "id": "xiaomi-probe",
+          "name": "小米 HTTP 204 端点",
+          "kind": "external",
+          "summary": "connect.rom.miui.com/generate_204，备用探测端点。"
         },
         {
-          "to": "auth-cli",
-          "schema": "UCI 检测间隔",
-          "description": "后台循环启动时读取每轮结束后的等待时间。"
-        },
-        {
-          "to": "gateway-auth",
-          "schema": "认证配置",
-          "description": "提供学号、密码、运营商、网关及手动指定的地址。"
-        },
-        {
-          "to": "wan-hotplug",
-          "schema": "WAN 热插拔配置",
-          "description": "读取自动认证启用状态。"
+          "id": "microsoft-redirect",
+          "name": "Microsoft 连接测试端点",
+          "kind": "external",
+          "summary": "www.msftconnecttest.com/redirect，在认证流程没有可复用的探测跳转时使用。"
         }
       ]
     },
     {
-      "id": "procd-service",
-      "name": "procd 后台服务",
-      "type": "process",
-      "description": "OpenWrt init 脚本管理自动认证进程的启停和配置变更后的重载。",
-      "transform": {
-        "summary": "服务启用时由 procd 启动 `tust-auth daemon`。每轮结束后按配置等待，默认 10 秒。"
-      },
-      "code_anchors": [
+      "id": "campus-network",
+      "name": "天津科技大学校园网",
+      "kind": "group",
+      "summary": "提供 Dr.COM 和 ePortal 两种认证网关。",
+      "children": [
         {
-          "path": "package/tust-auth/files/etc/init.d/tust",
-          "symbols": [
-            "start_service",
-            "service_triggers"
-          ]
-        }
-      ],
-      "inputs": [
-        {
-          "from": "uci-config",
-          "schema": "服务配置",
-          "description": "读取自动认证启用状态，配置变化可触发服务重载。"
+          "id": "drcom-gateway",
+          "name": "Dr.COM 网关",
+          "kind": "external",
+          "summary": "59.67.0.245 提供认证页和 Dr.COM 登录接口。"
         },
         {
-          "from": "luci",
-          "schema": "服务管理命令",
-          "description": "查询后台服务是否运行，或手动重启服务。"
-        }
-      ],
-      "outputs": [
-        {
-          "to": "luci",
-          "schema": "服务状态与命令输出",
-          "description": "为 LuCI 提供运行状态和重启回执。"
-        },
-        {
-          "to": "auth-cli",
-          "schema": "启动 daemon",
-          "description": "启动周期性探测和自动认证进程。"
+          "id": "eportal-gateway",
+          "name": "ePortal 网关",
+          "kind": "external",
+          "summary": "10.10.102.50 提供认证页，登录接口监听 801 端口。"
         }
       ]
     },
     {
-      "id": "wan-hotplug",
-      "name": "WAN 接口事件",
-      "type": "process",
-      "description": "在已启用认证时响应接口 `ifup` 和 `ifupdate` 事件。",
-      "transform": {
-        "summary": "跳过 `loopback`、`lan`、`lan6`，异步调用认证命令。命令根据 IPv4 默认路由确定出口。"
-      },
-      "code_anchors": [
+      "id": "project-tooling",
+      "name": "构建与本地验证",
+      "kind": "group",
+      "summary": "OpenWrt 软件包构建和回环模拟测试。",
+      "children": [
         {
-          "path": "package/tust-auth/files/etc/hotplug.d/iface/99-tust-auth"
-        }
-      ],
-      "inputs": [
-        {
-          "from": "external",
-          "schema": "OpenWrt 接口事件",
-          "description": "读取 `ACTION` 和 `INTERFACE` 判断是否触发。"
-        },
-        {
-          "from": "uci-config",
-          "schema": "WAN 热插拔配置",
-          "description": "读取自动认证启用状态。"
-        }
-      ],
-      "outputs": [
-        {
-          "to": "auth-cli",
-          "schema": "异步 login 调用",
-          "description": "匹配接口事件后在后台运行 `tust-auth login`。"
-        }
-      ]
-    },
-    {
-      "id": "auth-cli",
-      "name": "认证命令行入口",
-      "type": "process",
-      "description": "`tust-auth` 对外提供 `check`、`login`、`force` 和 `daemon`。",
-      "transform": {
-        "summary": "`check` 只探测，`login` 在离线时认证，`force` 直接认证，`daemon` 按配置循环并记录状态变化。",
-        "constraints": [
-          "探测和认证需要 IPv4 默认路由。",
-          "关闭自动认证后仍可手动探测和认证。",
-          "网关返回成功或已在线时结束本次认证。"
-        ]
-      },
-      "code_anchors": [
-        {
-          "path": "package/tust-auth/files/usr/bin/tust-auth",
-          "symbols": [
-            "main",
-            "usage",
-            "cfg",
-            "wan_dev",
-            "log",
-            "run_once",
-            "run_login",
-            "run_daemon",
-            "cleanup_run"
-          ]
-        }
-      ],
-      "inputs": [
-        {
-          "from": "uci-config",
-          "schema": "UCI 检测间隔",
-          "description": "后台循环启动时读取每轮结束后的等待时间。"
-        },
-        {
-          "from": "luci",
-          "schema": "手动认证命令",
-          "description": "按钮手动触发探测、认证或强制认证。"
-        },
-        {
-          "from": "procd-service",
-          "schema": "启动 daemon",
-          "description": "启动周期性探测和自动认证进程。"
-        },
-        {
-          "from": "external",
-          "schema": "命令行参数",
-          "description": "用户通过路由器终端执行探测或认证。"
-        },
-        {
-          "from": "connectivity-probe",
-          "schema": "连通性退出状态",
-          "description": "报告连通性或决定是否认证，并传递可信跳转。"
-        },
-        {
-          "from": "gateway-auth",
-          "schema": "认证退出状态",
-          "description": "告知命令入口认证是否成功。"
-        },
-        {
-          "from": "tests",
-          "schema": "测试命令和模拟环境",
-          "description": "使用假的 UCI、WAN 和回环网关执行 CLI。"
-        },
-        {
-          "from": "wan-hotplug",
-          "schema": "异步 login 调用",
-          "description": "匹配接口事件后在后台运行 `tust-auth login`。"
-        }
-      ],
-      "outputs": [
-        {
-          "to": "luci",
-          "schema": "命令退出码与输出",
-          "description": "显示连通性和手动认证结果。"
-        },
-        {
-          "to": "external",
-          "schema": "命令行退出码与输出",
-          "description": "终端获得执行结果，详细模式同时输出诊断信息。"
-        },
-        {
-          "to": "connectivity-probe",
-          "schema": "连通性探测调用",
-          "description": "`check` 执行探测，`login` 在认证前探测。"
-        },
-        {
-          "to": "gateway-auth",
-          "schema": "认证调用",
-          "description": "`login` 探测失败后调用，`force` 直接调用。"
-        },
-        {
-          "to": "runtime-files",
-          "schema": "临时工作目录",
-          "description": "进程按 PID 创建独立目录，每轮结束或退出时清理。"
-        },
-        {
-          "to": "system-log",
-          "schema": "连通性与命令日志",
-          "description": "记录认证启动、路由异常和状态恢复。"
-        },
-        {
-          "to": "tests",
-          "schema": "测试退出码与日志",
-          "description": "用于断言认证结果、输入校验、并发隔离和后台行为。"
-        }
-      ]
-    },
-    {
-      "id": "connectivity-probe",
-      "name": "连通性探测",
-      "type": "process",
-      "description": "判断路由器是否能访问互联网。",
-      "transform": {
-        "summary": "使用主备明文 HTTP 204 端点探测。跳转和非空正文立即判离线，连接失败或空正文服务异常时尝试备用端点。"
-      },
-      "code_anchors": [
-        {
-          "path": "package/tust-auth/files/usr/bin/tust-auth",
-          "symbols": [
-            "probe_online"
-          ]
-        }
-      ],
-      "inputs": [
-        {
-          "from": "auth-cli",
-          "schema": "连通性探测调用",
-          "description": "`check` 执行探测，`login` 在认证前探测。"
-        },
-        {
-          "from": "external",
-          "schema": "HTTP 状态码与响应正文",
-          "description": "用于判断当前连接是否可用。"
-        },
-        {
-          "from": "runtime-files",
-          "schema": "探测响应文件",
-          "description": "检查探测响应正文是否为空。"
-        }
-      ],
-      "outputs": [
-        {
-          "to": "auth-cli",
-          "schema": "连通性退出状态",
-          "description": "报告连通性或决定是否认证，并传递可信跳转。"
-        },
-        {
-          "to": "external",
-          "schema": "HTTP 204 探测请求",
-          "description": "访问互联网连通性检测端点。"
-        },
-        {
-          "to": "runtime-files",
-          "schema": "探测响应文件",
-          "description": "存放 HTTP 探测的响应正文。"
-        }
-      ]
-    },
-    {
-      "id": "gateway-auth",
-      "name": "校园网网关认证",
-      "type": "process",
-      "description": "选择 Dr.COM 或 ePortal 网关，取得认证所用的地址，提交账号并解释网关响应。",
-      "transform": {
-        "summary": "优先复用 HTTP 204 探测发现的可信跳转，然后结合配置和 WAN 网段选择网关，从手动配置、跳转参数或认证页获取 IPv4。",
-        "constraints": [
-          "固定网关模式只尝试配置的网关。",
-          "网关返回 `ret_code=2` 时按已在线处理。"
-        ]
-      },
-      "code_anchors": [
-        {
-          "path": "package/tust-auth/files/usr/bin/tust-auth",
-          "symbols": [
-            "do_login",
-            "http_get",
-            "trusted_gateway",
-            "query_get",
-            "page_address",
-            "jsonp_extract",
-            "jf"
-          ]
-        }
-      ],
-      "inputs": [
-        {
-          "from": "uci-config",
-          "schema": "认证配置",
-          "description": "提供学号、密码、运营商、网关及手动指定的地址。"
-        },
-        {
-          "from": "auth-cli",
-          "schema": "认证调用",
-          "description": "`login` 探测失败后调用，`force` 直接调用。"
-        },
-        {
-          "from": "external",
-          "schema": "HTTP 跳转、认证页和登录响应",
-          "description": "提供候选网关、认证地址和网关处理结果。"
-        },
-        {
-          "from": "runtime-files",
-          "schema": "认证响应文件",
-          "description": "读取认证页和登录响应并解析相应字段。"
-        },
-        {
-          "from": "tests",
-          "schema": "模拟网关响应",
-          "description": "回环服务器返回测试认证页以及两种网关的模拟登录结果。"
-        }
-      ],
-      "outputs": [
-        {
-          "to": "auth-cli",
-          "schema": "认证退出状态",
-          "description": "告知命令入口认证是否成功。"
-        },
-        {
-          "to": "external",
-          "schema": "网关发现与认证请求",
-          "description": "请求跳转、访问选定网关的认证页并提交认证。"
-        },
-        {
-          "to": "runtime-files",
-          "schema": "认证响应文件",
-          "description": "写入跳转正文、认证页、登录响应和 curl 错误输出。"
-        },
-        {
-          "to": "system-log",
-          "schema": "网关与认证日志",
-          "description": "记录网关选择、地址来源及认证结果。"
-        }
-      ]
-    },
-    {
-      "id": "runtime-files",
-      "name": "认证临时文件",
-      "type": "store",
-      "description": "默认位于 `/tmp/tust/run.$$`，各进程按 PID 隔离，退出或后台每轮结束时清理。",
-      "code_anchors": [
-        {
-          "path": "package/tust-auth/files/usr/bin/tust-auth",
-          "symbols": [
-            "main",
-            "http_get",
-            "probe_online",
-            "do_login",
-            "run_once",
-            "cleanup_run"
-          ]
-        }
-      ],
-      "inputs": [
-        {
-          "from": "auth-cli",
-          "schema": "临时工作目录",
-          "description": "进程按 PID 创建独立目录，每轮结束或退出时清理。"
-        },
-        {
-          "from": "connectivity-probe",
-          "schema": "探测响应文件",
-          "description": "存放 HTTP 探测的响应正文。"
-        },
-        {
-          "from": "gateway-auth",
-          "schema": "认证响应文件",
-          "description": "写入跳转正文、认证页、登录响应和 curl 错误输出。"
-        }
-      ],
-      "outputs": [
-        {
-          "to": "connectivity-probe",
-          "schema": "探测响应文件",
-          "description": "检查探测响应正文是否为空。"
-        },
-        {
-          "to": "gateway-auth",
-          "schema": "认证响应文件",
-          "description": "读取认证页和登录响应并解析相应字段。"
-        }
-      ]
-    },
-    {
-      "id": "system-log",
-      "name": "系统认证日志",
-      "type": "store",
-      "description": "使用系统日志记录认证、异常和连接恢复，稳定在线轮询保持静默。LuCI 读取最近 12 条。",
-      "code_anchors": [
-        {
-          "path": "package/tust-auth/files/usr/bin/tust-auth",
-          "symbols": [
-            "log"
+          "id": "package-build",
+          "name": "OpenWrt 软件包构建",
+          "kind": "tooling",
+          "summary": "打包装有 Shell、Lua 和 UCI 配置的架构无关 IPK，并将 /etc/config/tust 登记为配置文件。",
+          "probe": {
+            "status": "unprobeable",
+            "note": "本次环境没有可用的 opkg 版 OpenWrt SDK，未运行 make package/tust-auth/compile。用 tar -xzf 解包已有的 tust-auth_1.0.0-r8_all.ipk，确认 Architecture 为 all，conffiles 包含 /etc/config/tust，数据包包含预期的六个文件。"
+          },
+          "code_anchors": [
+            {
+              "path": "package/tust-auth/Makefile"
+            }
           ]
         },
         {
-          "path": "package/tust-auth/files/usr/lib/lua/luci/model/cbi/tust.lua",
-          "symbols": [
-            "o_log.cfgvalue"
+          "id": "openwrt-sdk",
+          "name": "OpenWrt / ImmortalWrt SDK",
+          "kind": "external",
+          "summary": "支持 opkg 的 SDK 提供 Makefile 构建规则。"
+        },
+        {
+          "id": "ipk-artifact",
+          "name": "tust-auth IPK",
+          "kind": "tooling",
+          "summary": "可通过 opkg 安装的 tust-auth_*_all.ipk。",
+          "meta": {
+            "sink": true
+          }
+        },
+        {
+          "id": "tests",
+          "name": "本地测试",
+          "kind": "tooling",
+          "summary": "Shell 单元测试加载纯函数，端到端测试使用模拟 UCI、路由、日志、定时和热插拔环境。",
+          "meta": {
+            "dynamic": true
+          },
+          "probe": {
+            "status": "probed",
+            "note": "在 WSL 中将 curl、hexdump 和 Python 3 解到临时目录。timeout 15s sh tests/test-tust-auth.sh 通过 55 项，隔离网络中的 timeout -k 3s 30s sh tests/run-e2e.sh 通过 38 项，均退出 0。"
+          },
+          "code_anchors": [
+            {
+              "path": "tests/test-tust-auth.sh",
+              "symbols": [
+                "chk"
+              ]
+            },
+            {
+              "path": "tests/run-e2e.sh",
+              "symbols": [
+                "run",
+                "cfgfile",
+                "start_mock",
+                "hotplug"
+              ]
+            }
+          ],
+          "verify": {
+            "steps": [
+              {
+                "name": "auth-unit",
+                "argv": [
+                  "sh",
+                  "tests/test-tust-auth.sh"
+                ]
+              },
+              {
+                "name": "auth-e2e",
+                "argv": [
+                  "sh",
+                  "tests/run-e2e.sh"
+                ],
+                "required": false,
+                "timeout_sec": 90
+              }
+            ]
+          }
+        },
+        {
+          "id": "mock-gateway",
+          "name": "Python 回环模拟网关",
+          "kind": "tooling",
+          "summary": "在回环地址模拟 204 探测、跳转、网关认证页和登录回执。",
+          "meta": {
+            "dynamic": true
+          },
+          "probe": {
+            "status": "probed",
+            "note": "WSL 隔离网络中运行 timeout -k 3s 30s sh tests/run-e2e.sh。测试通过 python3 -I tests/mock_gateway.py <portal|drcom> 80 801 启动回环服务，由真实 curl 请求 80、801 和 8080 端口，38 项断言全部通过。"
+          },
+          "code_anchors": [
+            {
+              "path": "tests/mock_gateway.py",
+              "symbols": [
+                "make_handler",
+                "serve"
+              ]
+            }
           ]
-        }
-      ],
-      "inputs": [
-        {
-          "from": "auth-cli",
-          "schema": "连通性与命令日志",
-          "description": "记录认证启动、路由异常和状态恢复。"
-        },
-        {
-          "from": "gateway-auth",
-          "schema": "网关与认证日志",
-          "description": "记录网关选择、地址来源及认证结果。"
-        }
-      ],
-      "outputs": [
-        {
-          "to": "luci",
-          "schema": "最近的认证日志条目",
-          "description": "用 `logread` 提供界面中的最近日志。"
-        }
-      ]
-    },
-    {
-      "id": "package-build",
-      "name": "OpenWrt 软件包构建",
-      "type": "process",
-      "description": "SDK 将 Shell、Lua 和 UCI 配置打包为 `tust-auth_*_all.ipk`，供使用 opkg 的固件安装。",
-      "transform": {
-        "summary": "声明依赖并安装命令、init 脚本、WAN hotplug、默认配置和 LuCI 页面，将 UCI 配置登记为配置文件。"
-      },
-      "code_anchors": [
-        {
-          "path": "package/tust-auth/Makefile"
-        },
-        {
-          "path": "README.md"
-        }
-      ],
-      "inputs": [
-        {
-          "from": "external",
-          "schema": "SDK 构建环境",
-          "description": "支持 opkg 的 OpenWrt 或 ImmortalWrt SDK 提供构建规则。"
-        }
-      ],
-      "outputs": [
-        {
-          "to": "external",
-          "schema": "架构无关的 IPK 软件包",
-          "description": "供使用 opkg 的路由器安装命令、服务和界面。"
-        }
-      ]
-    },
-    {
-      "id": "tests",
-      "name": "本地测试",
-      "type": "process",
-      "description": "单元测试加载 Shell 函数，端到端测试启动 Python 回环网关并模拟 UCI 和 WAN。",
-      "transform": {
-        "summary": "覆盖双网关、固定网关与手动 IPv4、主备探测、并发目录隔离与清理、后台检测间隔、日志及热插拔。"
-      },
-      "code_anchors": [
-        {
-          "path": "tests/test-tust-auth.sh",
-          "symbols": [
-            "chk"
-          ]
-        },
-        {
-          "path": "tests/run-e2e.sh",
-          "symbols": [
-            "run",
-            "cfgfile",
-            "start_mock"
-          ]
-        },
-        {
-          "path": "tests/mock_gateway.py",
-          "symbols": [
-            "make_handler",
-            "serve"
-          ]
-        }
-      ],
-      "outputs": [
-        {
-          "to": "auth-cli",
-          "schema": "测试命令和模拟环境",
-          "description": "使用假的 UCI、WAN 和回环网关执行 CLI。"
-        },
-        {
-          "to": "gateway-auth",
-          "schema": "模拟网关响应",
-          "description": "回环服务器返回测试认证页以及两种网关的模拟登录结果。"
-        }
-      ],
-      "inputs": [
-        {
-          "from": "auth-cli",
-          "schema": "测试退出码与日志",
-          "description": "用于断言认证结果、输入校验、并发隔离和后台行为。"
         }
       ]
     }
+  ],
+  "edges": [
+    {
+      "id": "browser-luci",
+      "from": "admin-browser",
+      "to": "luci",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "访问 LuCI 页面或提交表单与操作",
+      "response": "配置页面、状态或操作结果"
+    },
+    {
+      "id": "terminal-cli",
+      "from": "router-terminal",
+      "to": "auth-cli",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "运行 check、login、force 或 daemon",
+      "response": "命令输出和退出状态"
+    },
+    {
+      "id": "luci-config",
+      "from": "luci",
+      "to": "uci-config",
+      "layer": "state",
+      "direction": "roundtrip",
+      "label": "读取或保存 tust.main",
+      "response": "表单值或保存结果"
+    },
+    {
+      "id": "luci-service",
+      "from": "luci",
+      "to": "procd-service",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "查询服务状态或重启",
+      "response": "运行状态或命令输出"
+    },
+    {
+      "id": "luci-cli",
+      "from": "luci",
+      "to": "auth-cli",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "执行 check、login 或 force",
+      "response": "探测退出码或认证命令输出"
+    },
+    {
+      "id": "luci-routing",
+      "from": "luci",
+      "to": "interface-state",
+      "layer": "state",
+      "direction": "roundtrip",
+      "label": "查询 IPv4 默认路由和出口地址",
+      "response": "出口设备和 IPv4"
+    },
+    {
+      "id": "luci-logs",
+      "from": "luci",
+      "to": "system-log",
+      "layer": "logs",
+      "direction": "roundtrip",
+      "label": "通过 logread 读取认证日志",
+      "response": "最近 12 条认证日志"
+    },
+    {
+      "id": "service-config",
+      "from": "procd-service",
+      "to": "uci-config",
+      "layer": "state",
+      "direction": "roundtrip",
+      "label": "读取自动认证开关",
+      "response": "启用状态"
+    },
+    {
+      "id": "service-daemon",
+      "from": "procd-service",
+      "to": "auth-cli",
+      "layer": "control",
+      "label": "启动并监护 daemon"
+    },
+    {
+      "id": "iface-event",
+      "from": "openwrt-hotplug",
+      "to": "wan-hotplug",
+      "layer": "control",
+      "label": "分发 ACTION 和 INTERFACE"
+    },
+    {
+      "id": "hotplug-config",
+      "from": "wan-hotplug",
+      "to": "uci-config",
+      "layer": "state",
+      "direction": "roundtrip",
+      "label": "读取自动认证开关",
+      "response": "启用状态"
+    },
+    {
+      "id": "hotplug-login",
+      "from": "wan-hotplug",
+      "to": "auth-cli",
+      "layer": "control",
+      "label": "异步启动 login"
+    },
+    {
+      "id": "daemon-interval",
+      "from": "auth-cli",
+      "to": "uci-config",
+      "layer": "state",
+      "direction": "roundtrip",
+      "label": "读取检测间隔",
+      "response": "每轮等待秒数"
+    },
+    {
+      "id": "cli-default-route",
+      "from": "auth-cli",
+      "to": "interface-state",
+      "layer": "state",
+      "direction": "roundtrip",
+      "label": "查询 IPv4 默认路由",
+      "response": "出口设备"
+    },
+    {
+      "id": "cli-probe",
+      "from": "auth-cli",
+      "to": "connectivity-probe",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "执行在线探测",
+      "response": "连通状态及可信跳转"
+    },
+    {
+      "id": "cli-login",
+      "from": "auth-cli",
+      "to": "gateway-auth",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "离线或强制模式下认证，可传入探测跳转",
+      "response": "认证退出状态"
+    },
+    {
+      "id": "cli-run-dir",
+      "from": "auth-cli",
+      "to": "runtime-files",
+      "layer": "state",
+      "label": "创建或清理进程工作目录"
+    },
+    {
+      "id": "cli-syslog",
+      "from": "auth-cli",
+      "to": "system-log",
+      "layer": "logs",
+      "label": "记录认证调度、路由异常与恢复"
+    },
+    {
+      "id": "probe-http",
+      "from": "connectivity-probe",
+      "to": "http-client",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "依次探测主备 204 端点",
+      "response": "HTTP 状态码及跳转地址"
+    },
+    {
+      "id": "probe-body",
+      "from": "connectivity-probe",
+      "to": "runtime-files",
+      "layer": "state",
+      "direction": "roundtrip",
+      "label": "检查探测响应文件",
+      "response": "响应正文是否为空"
+    },
+    {
+      "id": "auth-config",
+      "from": "gateway-auth",
+      "to": "uci-config",
+      "layer": "state",
+      "direction": "roundtrip",
+      "label": "读取学号、密码、运营商、网关及认证 IP",
+      "response": "认证参数"
+    },
+    {
+      "id": "auth-wan-address",
+      "from": "gateway-auth",
+      "to": "interface-state",
+      "layer": "state",
+      "direction": "roundtrip",
+      "label": "查询出口 IPv4 并按条件读取 IPv6",
+      "response": "出口地址"
+    },
+    {
+      "id": "auth-http",
+      "from": "gateway-auth",
+      "to": "http-client",
+      "layer": "control",
+      "direction": "roundtrip",
+      "label": "获取跳转、读取认证页并提交登录",
+      "response": "HTTP 状态码及跳转地址"
+    },
+    {
+      "id": "auth-files",
+      "from": "gateway-auth",
+      "to": "runtime-files",
+      "layer": "state",
+      "direction": "roundtrip",
+      "label": "读取认证页和 JSONP，写入解析后的 JSON",
+      "response": "认证页 HTML 和登录 JSONP"
+    },
+    {
+      "id": "auth-syslog",
+      "from": "gateway-auth",
+      "to": "system-log",
+      "layer": "logs",
+      "label": "记录网关选择、地址来源及认证结果"
+    },
+    {
+      "id": "http-files",
+      "from": "http-client",
+      "to": "runtime-files",
+      "layer": "state",
+      "label": "写入响应正文和 curl 错误输出"
+    },
+    {
+      "id": "http-huawei",
+      "from": "http-client",
+      "to": "huawei-probe",
+      "layer": "network",
+      "direction": "roundtrip",
+      "label": "GET 主 204 端点",
+      "response": "HTTP 状态、正文或跳转"
+    },
+    {
+      "id": "http-xiaomi",
+      "from": "http-client",
+      "to": "xiaomi-probe",
+      "layer": "network",
+      "direction": "roundtrip",
+      "label": "GET 备用 204 端点",
+      "response": "HTTP 状态、正文或跳转"
+    },
+    {
+      "id": "http-discovery",
+      "from": "http-client",
+      "to": "microsoft-redirect",
+      "layer": "network",
+      "direction": "roundtrip",
+      "label": "GET 跳转发现端点",
+      "response": "Location 跳转地址"
+    },
+    {
+      "id": "http-drcom",
+      "from": "http-client",
+      "to": "drcom-gateway",
+      "layer": "network",
+      "direction": "roundtrip",
+      "label": "GET 认证页或提交 Dr.COM 登录",
+      "response": "HTML 认证页或 JSONP 回执"
+    },
+    {
+      "id": "http-eportal",
+      "from": "http-client",
+      "to": "eportal-gateway",
+      "layer": "network",
+      "direction": "roundtrip",
+      "label": "GET 认证页或提交 ePortal 登录",
+      "response": "HTML 认证页或 JSONP 回执"
+    },
+    {
+      "id": "build-sdk",
+      "from": "package-build",
+      "to": "openwrt-sdk",
+      "layer": "build",
+      "direction": "roundtrip",
+      "label": "引用 SDK 构建规则",
+      "response": "打包规则与安装宏"
+    },
+    {
+      "id": "build-ipk",
+      "from": "package-build",
+      "to": "ipk-artifact",
+      "layer": "build",
+      "label": "生成 all 架构 IPK"
+    },
+    {
+      "id": "e2e-cli",
+      "from": "tests",
+      "to": "auth-cli",
+      "layer": "test",
+      "direction": "roundtrip",
+      "label": "用模拟配置和路由执行认证命令",
+      "response": "退出码、日志和临时目录状态"
+    },
+    {
+      "id": "unit-auth",
+      "from": "tests",
+      "to": "gateway-auth",
+      "layer": "test",
+      "direction": "roundtrip",
+      "label": "加载并调用认证辅助函数",
+      "response": "编码、校验和解析结果"
+    },
+    {
+      "id": "e2e-hotplug",
+      "from": "tests",
+      "to": "wan-hotplug",
+      "layer": "test",
+      "direction": "roundtrip",
+      "label": "注入测试接口事件和启用状态",
+      "response": "记录到伪命令的 login 调用"
+    },
+    {
+      "id": "e2e-mock",
+      "from": "tests",
+      "to": "mock-gateway",
+      "layer": "test",
+      "direction": "roundtrip",
+      "label": "启动回环服务器并设置测试响应",
+      "response": "启动确认及请求记录"
+    },
+    {
+      "id": "http-mock",
+      "from": "http-client",
+      "to": "mock-gateway",
+      "layer": "test",
+      "direction": "roundtrip",
+      "label": "访问测试注入的回环端点",
+      "response": "模拟探测、跳转和认证响应"
+    }
+  ],
+  "auxiliary_paths": [
+    ".cc-topology.json",
+    ".gitignore",
+    ".gitattributes",
+    "README.md"
   ]
 }
